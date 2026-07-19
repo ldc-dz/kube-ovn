@@ -700,6 +700,38 @@ func (suite *OvnClientTestSuite) testLoadBalancerDeleteVip() {
 	require.ErrorContains(t, err, "more than one load balancer with same name")
 }
 
+func (suite *OvnClientTestSuite) testSetLoadBalancerVIPExternalTrafficLocal() {
+	t := suite.T()
+	t.Parallel()
+
+	const (
+		lbName = "test-lb-external-vip-marker"
+		vip    = "10.96.0.100:80"
+	)
+
+	nbClient := suite.ovnNBClient
+	require.NoError(t, nbClient.CreateLoadBalancer(lbName, "tcp"))
+	require.NoError(t, nbClient.SetLoadBalancerVIPExternalTrafficLocal(lbName, vip, "node-worker-1"))
+
+	lb, err := nbClient.GetLoadBalancer(lbName, false)
+	require.NoError(t, err)
+	require.Equal(t, "node-worker-1", lb.ExternalIDs[localExternalVIPKeyPrefix+vip])
+
+	require.NoError(t, nbClient.SetLoadBalancerVIPExternalTrafficLocal(lbName, vip, "node-worker-1"))
+	require.NoError(t, nbClient.SetLoadBalancerVIPExternalTrafficLocal(lbName, vip, "node-worker-2"))
+
+	lb, err = nbClient.GetLoadBalancer(lbName, false)
+	require.NoError(t, err)
+	require.Equal(t, "node-worker-2", lb.ExternalIDs[localExternalVIPKeyPrefix+vip])
+
+	require.NoError(t, nbClient.SetLoadBalancerVIPExternalTrafficLocal(lbName, vip, ""))
+
+	lb, err = nbClient.GetLoadBalancer(lbName, false)
+	require.NoError(t, err)
+	_, exists := lb.ExternalIDs[localExternalVIPKeyPrefix+vip]
+	require.False(t, exists)
+}
+
 func (suite *OvnClientTestSuite) testLoadBalancerAddIPPortMapping() {
 	t := suite.T()
 	t.Parallel()

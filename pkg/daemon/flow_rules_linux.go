@@ -27,6 +27,20 @@ func (c *Controller) AddOrUpdateUnderlaySubnetSvcLocalFlowCache(serviceIP string
 		return nil
 	}
 
+	flow, err := buildUnderlaySubnetSvcLocalFlow(serviceIP, port, protocol, dstMac, inPort, outPort)
+	if err != nil {
+		return err
+	}
+
+	key := buildFlowKey(flowKindUnderlayService, serviceIP, port, protocol, "")
+	c.setFlowCache(c.flowCache, bridgeName, key, []string{flow})
+
+	klog.V(5).Infof("updated underlay flow cache for service %s", key)
+	c.requestFlowSync()
+	return nil
+}
+
+func buildUnderlaySubnetSvcLocalFlow(serviceIP string, port uint16, protocol, dstMac string, inPort, outPort int) (string, error) {
 	isIPv6 := util.CheckProtocol(serviceIP) == kubeovnv1.ProtocolIPv6
 	protoStr := ""
 	switch strings.ToUpper(protocol) {
@@ -41,7 +55,7 @@ func (c *Controller) AddOrUpdateUnderlaySubnetSvcLocalFlowCache(serviceIP string
 			protoStr = "udp6"
 		}
 	default:
-		return fmt.Errorf("unsupported protocol %s", protocol)
+		return "", fmt.Errorf("unsupported protocol %s", protocol)
 	}
 
 	cookie := fmt.Sprintf("0x%x", util.UnderlaySvcLocalOpenFlowCookieV4)
@@ -51,16 +65,9 @@ func (c *Controller) AddOrUpdateUnderlaySubnetSvcLocalFlowCache(serviceIP string
 		nwDst = "ipv6_dst"
 	}
 
-	flow := fmt.Sprintf("cookie=%s,priority=%d,in_port=%d,%s,%s=%s,tp_dst=%d "+
+	return fmt.Sprintf("cookie=%s,priority=%d,in_port=%d,%s,%s=%s,tp_dst=%d "+
 		"actions=mod_dl_dst:%s,output:%d",
-		cookie, util.UnderlaySvcLocalOpenFlowPriority, inPort, protoStr, nwDst, serviceIP, port, dstMac, outPort)
-
-	key := buildFlowKey(flowKindUnderlayService, serviceIP, port, protocol, "")
-	c.setFlowCache(c.flowCache, bridgeName, key, []string{flow})
-
-	klog.V(5).Infof("updated underlay flow cache for service %s", key)
-	c.requestFlowSync()
-	return nil
+		cookie, util.UnderlaySvcLocalOpenFlowPriority, inPort, protoStr, nwDst, serviceIP, port, dstMac, outPort), nil
 }
 
 func (c *Controller) deleteUnderlaySubnetSvcLocalFlowCache(bridgeName, serviceIP string, port uint16, protocol string) {

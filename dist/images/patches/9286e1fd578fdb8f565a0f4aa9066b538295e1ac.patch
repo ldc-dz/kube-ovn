@@ -134,7 +134,7 @@ index 7e8616df0..31fb61c10 100644
  {
      const struct ovn_northd_lb *lb = lb_dps->lb;
      for (size_t i = 0; i < lb->n_vips; i++) {
-@@ -8245,13 +8257,129 @@ build_lb_rules(struct lflow_table *lflows, struct ovn_lb_datapaths *lb_dps,
+@@ -8245,13 +8257,173 @@ build_lb_rules(struct lflow_table *lflows, struct ovn_lb_datapaths *lb_dps,
  
          ds_clear(action);
          ds_clear(match);
@@ -179,7 +179,45 @@ index 7e8616df0..31fb61c10 100644
 +            }
 +
 +            struct chassis_lp_entry *entry = NULL;
++            struct chassis_lp_entry *vip_node_entry = NULL;
++            const char *vip_node_lsp = NULL;
++            if (lb_vip->port_str) {
++                char *vip_key = xasprintf(
++                    IN6_IS_ADDR_V4MAPPED(&lb_vip->vip)
++                    ? "kube-ovn.io/local-external-vip/%s:%s"
++                    : "kube-ovn.io/local-external-vip/[%s]:%s",
++                    lb_vip->vip_str, lb_vip->port_str);
++                vip_node_lsp = smap_get(&lb->nlb->external_ids, vip_key);
++                free(vip_key);
++            }
++            if (vip_node_lsp) {
++                struct ovn_port *vip_node_op = ovn_port_find(ls_ports,
++                                                              vip_node_lsp);
++                if (vip_node_op && vip_node_op->sb &&
++                    vip_node_op->sb->chassis) {
++                    HMAP_FOR_EACH_WITH_HASH (
++                        entry, hmap_node,
++                        hash_string(vip_node_op->sb->chassis->name, 0),
++                        &chassis_lsp_map) {
++                        if (entry->chassis == vip_node_op->sb->chassis) {
++                            vip_node_entry = entry;
++                            break;
++                        }
++                    }
++                }
++            }
++            if (vip_node_entry) {
++                ds_clear(match);
++                ds_put_format(match, "ct.new && %s.dst == %s && %s.dst == %s",
++                              ip_match, lb_vip->vip_str, lb->proto, lb_vip->port_str);
++                ovn_lflow_add_with_dp_group(lflows, lb_dps->nb_ls_map,
++                    ods_size(ls_datapaths), S_SWITCH_IN_LB, 139, ds_cstr(match), "next;",
++                    &lb->nlb->header_, lb_dps->lflow_ref);
++            }
 +            HMAP_FOR_EACH (entry, hmap_node, &chassis_lsp_map) {
++                if (vip_node_entry && entry != vip_node_entry) {
++                    continue;
++                }
 +                ds_clear(match);
 +                ds_clear(action);
 +
@@ -200,8 +238,14 @@ index 7e8616df0..31fb61c10 100644
 +                                lb_vip->port_str);
 +                    priority = 140;
 +                }
-+                ds_put_format(match, " && is_chassis_resident(\"%s\")",
-+                        entry->lp_array[0]->key);
++
++                if (vip_node_entry) {
++                    ds_put_format(match, " && is_chassis_resident(\"%s\")",
++                                  vip_node_lsp);
++                } else {
++                    ds_put_format(match, " && is_chassis_resident(\"%s\")",
++                            entry->lp_array[0]->key);
++                }
 +
 +                build_lb_affinity_ls_flows(lflows, lb_dps, lb_vip, ls_datapaths,
 +                                        lb_dps->lflow_ref);
@@ -265,7 +309,7 @@ index 7e8616df0..31fb61c10 100644
  
          ds_put_format(match, "ct.new && %s.dst == %s", ip_match,
                        lb_vip->vip_str);
-@@ -12329,7 +12457,7 @@ build_lrouter_nat_flows_for_lb(
+@@ -12329,7 +12477,7 @@ build_lrouter_nat_flows_for_lb(
      bool reject = build_lb_vip_actions(lb, lb_vip, vips_nb, action,
                                         lb->selection_fields, &skip_snat_act,
                                         &force_snat_act, false,
@@ -274,7 +318,7 @@ index 7e8616df0..31fb61c10 100644
  
      /* Higher priority rules are added for load-balancing in DNAT
       * table.  For every match (on a VIP[:port]), we add two flows.
-@@ -12486,6 +12614,7 @@ build_lswitch_flows_for_lb(struct ovn_lb_datapaths *lb_dps,
+@@ -12486,6 +12634,7 @@ build_lswitch_flows_for_lb(struct ovn_lb_datapaths *lb_dps,
                             const struct shash *meter_groups,
                             const struct ovn_datapaths *ls_datapaths,
                             const struct hmap *svc_monitor_map,
@@ -282,7 +326,7 @@ index 7e8616df0..31fb61c10 100644
                             struct ds *match, struct ds *action)
  {
      if (!lb_dps->n_nb_ls) {
-@@ -12529,7 +12658,7 @@ build_lswitch_flows_for_lb(struct ovn_lb_datapaths *lb_dps,
+@@ -12529,7 +12678,7 @@ build_lswitch_flows_for_lb(struct ovn_lb_datapaths *lb_dps,
       * REGBIT_CONNTRACK_COMMIT. */
      build_lb_rules_pre_stateful(lflows, lb_dps, ls_datapaths, match, action);
      build_lb_rules(lflows, lb_dps, ls_datapaths, match, action,
@@ -291,7 +335,7 @@ index 7e8616df0..31fb61c10 100644
  }
  
  static void
-@@ -18042,6 +18171,7 @@ build_lflows_thread(void *arg)
+@@ -18042,6 +18191,7 @@ build_lflows_thread(void *arg)
                                                 lsi->meter_groups,
                                                 lsi->ls_datapaths,
                                                 lsi->svc_monitor_map,
@@ -299,7 +343,7 @@ index 7e8616df0..31fb61c10 100644
                                                 &lsi->match, &lsi->actions);
                  }
              }
-@@ -18276,6 +18406,7 @@ build_lswitch_and_lrouter_flows(
+@@ -18276,6 +18426,7 @@ build_lswitch_and_lrouter_flows(
              build_lswitch_flows_for_lb(lb_dps, lsi.lflows, lsi.meter_groups,
                                         lsi.ls_datapaths,
                                         lsi.svc_monitor_map,
@@ -307,7 +351,7 @@ index 7e8616df0..31fb61c10 100644
                                         &lsi.match, &lsi.actions);
          }
          stopwatch_stop(LFLOWS_LBS_STOPWATCH_NAME, time_msec());
-@@ -18645,6 +18776,7 @@ lflow_handle_northd_lb_changes(struct ovsdb_idl_txn *ovnsb_txn,
+@@ -18645,6 +18796,7 @@ lflow_handle_northd_lb_changes(struct ovsdb_idl_txn *ovnsb_txn,
                                     lflow_input->meter_groups,
                                     lflow_input->ls_datapaths,
                                     lflow_input->svc_monitor_map,
@@ -338,4 +382,3 @@ index ba86ac5c9..855f5908a 100644
                    struct ovsdb_idl_txn *ovnnb_txn,
 -- 
 2.34.1
-

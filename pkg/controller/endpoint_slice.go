@@ -118,6 +118,7 @@ func (c *Controller) handleUpdateEndpointSlice(key string) error {
 	var (
 		lbVips                   []string
 		vip, vpcName, subnetName string
+		externalVIPNode          string
 		ok                       bool
 		ignoreHealthCheck        = true
 		isPreferLocalBackend     = false
@@ -155,6 +156,10 @@ func (c *Controller) handleUpdateEndpointSlice(key string) error {
 				}
 			}
 			isPreferLocalBackend = true
+			externalVIPNode, err = c.getServiceL2StatusNode(namespace, name)
+			if err != nil {
+				return err
+			}
 		} else if svc.Spec.Type == v1.ServiceTypeClusterIP && svc.Spec.InternalTrafficPolicy != nil && *svc.Spec.InternalTrafficPolicy == v1.ServiceInternalTrafficPolicyLocal {
 			isPreferLocalBackend = true
 		}
@@ -247,6 +252,16 @@ func (c *Controller) handleUpdateEndpointSlice(key string) error {
 				if err = c.OVNNbClient.LoadBalancerAddVip(lb, vip, backends...); err != nil {
 					klog.Errorf("failed to add vip %s with backends %s to LB %s: %v", lbVip, backends, lb, err)
 					return err
+				}
+				if svc.Spec.Type == v1.ServiceTypeLoadBalancer &&
+					svc.Spec.ExternalTrafficPolicy == v1.ServiceExternalTrafficPolicyTypeLocal &&
+					slices.ContainsFunc(svc.Status.LoadBalancer.Ingress, func(ingress v1.LoadBalancerIngress) bool {
+						return ingress.IP == lbVip
+					}) {
+					vipNodeLSP := externalVIPNodeLSP(endpointSlices, port, lbVip, externalVIPNode)
+					if err = c.OVNNbClient.SetLoadBalancerVIPExternalTrafficLocal(lb, vip, vipNodeLSP); err != nil {
+						return fmt.Errorf("couldn't mark external local vip %s on LB %s: %w", vip, lb, err)
+					}
 				}
 
 				if isPreferLocalBackend && len(ipPortMapping) != 0 {
@@ -660,6 +675,10 @@ func (c *Controller) getHealthCheckVip(subnetName, lbVip string) (string, error)
 
 // getEndpointBackend returns the LB backend for a service
 func (c *Controller) getEndpointBackend(endpointSlices []*discoveryv1.EndpointSlice, servicePort v1.ServicePort, serviceIP string) (backends []string) {
+	return getEndpointBackendForNode(endpointSlices, servicePort, serviceIP, "")
+}
+
+func getEndpointBackendForNode(endpointSlices []*discoveryv1.EndpointSlice, servicePort v1.ServicePort, serviceIP, nodeName string) (backends []string) {
 	protocol := util.CheckProtocol(serviceIP)
 
 	for _, endpointSlice := range endpointSlices {
@@ -675,7 +694,7 @@ func (c *Controller) getEndpointBackend(endpointSlices []*discoveryv1.EndpointSl
 		}
 
 		for _, endpoint := range endpointSlice.Endpoints {
-			if !endpointReady(endpoint) {
+			if !endpointReady(endpoint) || (nodeName != "" && (endpoint.NodeName == nil || *endpoint.NodeName != nodeName)) {
 				continue
 			}
 

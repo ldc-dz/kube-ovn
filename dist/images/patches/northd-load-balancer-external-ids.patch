@@ -1,0 +1,11 @@
+diff --git a/northd/ovn-northd.c b/northd/ovn-northd.c
+--- a/northd/ovn-northd.c
++++ b/northd/ovn-northd.c
+@@ -898,7 +898,6 @@ main(int argc, char *argv[])
+         &nbrec_gateway_chassis_col_external_ids,
+         &nbrec_ha_chassis_col_external_ids,
+         &nbrec_ha_chassis_group_col_external_ids,
+-        &nbrec_load_balancer_col_external_ids,
+         &nbrec_load_balancer_health_check_col_external_ids,
+         &nbrec_logical_router_policy_col_external_ids,
+         &nbrec_logical_router_static_route_col_external_ids,

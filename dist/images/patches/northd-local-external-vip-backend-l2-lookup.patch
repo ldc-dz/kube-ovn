@@ -1,0 +1,65 @@
+diff --git a/northd/northd.c b/northd/northd.c
+--- a/northd/northd.c
++++ b/northd/northd.c
+@@ -8491,6 +8491,50 @@ build_lrouter_lb_affinity_default_flows(struct ovn_datapath *od,
+ }
+
+ static void
++build_underlay_vip_backend_l2_lookup_flows(
++    struct lflow_table *lflows, struct ovn_lb_datapaths *lb_dps,
++    const struct ovn_lb_vip *lb_vip,
++    const struct ovn_northd_lb_vip *lb_vip_nb,
++    const struct chassis_lp_entry *vip_node_entry,
++    const char *vip_node_lsp, const struct hmap *ls_ports,
++    struct ds *match, struct ds *action)
++{
++    const char *ip_match =
++        lb_vip->address_family == AF_INET ? "ip4" : "ip6";
++
++    for (size_t i = 0; i < lb_vip->n_backends; i++) {
++        const struct ovn_lb_backend *backend = &lb_vip->backends[i];
++        const struct ovn_northd_lb_backend *backend_nb =
++            &lb_vip_nb->backends_nb[i];
++        if (!backend_nb->logical_port) {
++            continue;
++        }
++
++        struct ovn_port *op = ovn_port_find(ls_ports,
++                                            backend_nb->logical_port);
++        if (!op || !op->od || !op->nbsp || !op->sb ||
++            op->sb->chassis != vip_node_entry->chassis ||
++            !op->od->n_router_ports || !op->od->n_localnet_ports ||
++            op->n_lsp_addrs != 1 || !strlen(op->lsp_addrs[0].ea_s)) {
++            continue;
++        }
++
++        ds_clear(match);
++        ds_put_format(match,
++                      REGBIT_CONNTRACK_NAT" != 0 && %s.dst == %s && "
++                      "is_chassis_resident(\"%s\")",
++                      ip_match, backend->ip_str, vip_node_lsp);
++        ds_clear(action);
++        ds_put_format(action, "eth.dst = %s; outport = \"%s\"; output;",
++                      op->lsp_addrs[0].ea_s, op->key);
++        ovn_lflow_add_with_hint(lflows, op->od, S_SWITCH_IN_L2_LKUP, 55,
++                                ds_cstr(match), ds_cstr(action),
++                                &lb_dps->lb->nlb->header_,
++                                lb_dps->lflow_ref);
++    }
++}
++
++static void
+ build_lb_rules(struct lflow_table *lflows, struct ovn_lb_datapaths *lb_dps,
+                const struct ovn_datapaths *ls_datapaths,
+                struct ds *match, struct ds *action,
+@@ -8576,6 +8620,10 @@ build_lb_rules(struct lflow_table *lflows, struct ovn_lb_datapaths *lb_dps,
+                 }
+             }
+             if (vip_node_entry) {
++                build_underlay_vip_backend_l2_lookup_flows(
++                    lflows, lb_dps, lb_vip, lb_vip_nb, vip_node_entry,
++                    vip_node_lsp, ls_ports, match, action);
++
+                 ds_clear(match);
+                 ds_put_format(match, "ct.new && %s.dst == %s && %s.dst == %s",
+                               ip_match, lb_vip->vip_str, lb->proto, lb_vip->port_str);
