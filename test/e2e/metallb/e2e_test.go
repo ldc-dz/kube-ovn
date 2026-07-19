@@ -672,6 +672,34 @@ var _ = framework.SerialDescribe("[group:metallb]", func() {
 			}
 		}
 
+		ginkgo.By("Switching the first service to externalTrafficPolicy=Cluster")
+		modifiedService := service.DeepCopy()
+		modifiedService.Spec.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyTypeCluster
+		service = serviceClient.PatchSync(service, modifiedService, func(s *corev1.Service) (bool, error) {
+			return s.Spec.ExternalTrafficPolicy == corev1.ServiceExternalTrafficPolicyTypeCluster, nil
+		}, "externalTrafficPolicy is Cluster")
+		for _, ingress := range service.Status.LoadBalancer.Ingress {
+			if util.CheckProtocol(ingress.IP) != apiv1.ProtocolIPv4 {
+				continue
+			}
+			waitUnderlayVIPBypassLFlowCleaned(ingress.IP, curlListenPort, 30*time.Second)
+			waitUnderlayVIPNodeLFlowCleaned(ingress.IP, util.NodeLspName(vipNodes[ingress.IP]), curlListenPort, 30*time.Second)
+		}
+
+		ginkgo.By("Switching the first service back to externalTrafficPolicy=Local")
+		modifiedService = service.DeepCopy()
+		modifiedService.Spec.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyTypeLocal
+		service = serviceClient.PatchSync(service, modifiedService, func(s *corev1.Service) (bool, error) {
+			return s.Spec.ExternalTrafficPolicy == corev1.ServiceExternalTrafficPolicyTypeLocal, nil
+		}, "externalTrafficPolicy is Local")
+		for _, ingress := range service.Status.LoadBalancer.Ingress {
+			if util.CheckProtocol(ingress.IP) != apiv1.ProtocolIPv4 {
+				continue
+			}
+			waitUnderlayVIPBypassLFlow(ingress.IP, curlListenPort, 30*time.Second)
+			waitUnderlayVIPNodeLFlow(ingress.IP, util.NodeLspName(vipNodes[ingress.IP]), curlListenPort, 30*time.Second)
+		}
+
 		ginkgo.By("Restarting ds kube-ovn-cni")
 		daemonSetClient := f.DaemonSetClientNS(framework.KubeOvnNamespace)
 		ds := daemonSetClient.Get("kube-ovn-cni")

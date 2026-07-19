@@ -201,6 +201,11 @@ func (c *Controller) handleUpdateEndpointSlice(key string) error {
 	if svc.Spec.SessionAffinity == v1.ServiceAffinityClientIP {
 		tcpLb, udpLb, sctpLb, oldTCPLb, oldUDPLb, oldSctpLb = oldTCPLb, oldUDPLb, oldSctpLb, tcpLb, udpLb, sctpLb
 	}
+	if c.config.EnableOVNLBPreferLocal {
+		if err = c.clearLoadBalancerVIPExternalTrafficLocal(svc, tcpLb, udpLb, sctpLb); err != nil {
+			return err
+		}
+	}
 
 	for _, lbVip := range lbVips {
 		for _, port := range svc.Spec.Ports {
@@ -389,6 +394,38 @@ func (c *Controller) replaceEndpointAddressesWithSecondaryIPs(endpointSlices []*
 		}
 	}
 
+	return nil
+}
+
+func (c *Controller) clearLoadBalancerVIPExternalTrafficLocal(svc *v1.Service, tcpLb, udpLb, sctpLb string) error {
+	if svc.Spec.Type != v1.ServiceTypeLoadBalancer ||
+		svc.Spec.ExternalTrafficPolicy == v1.ServiceExternalTrafficPolicyTypeLocal {
+		return nil
+	}
+
+	for _, ingress := range svc.Status.LoadBalancer.Ingress {
+		if ingress.IP == "" {
+			continue
+		}
+		for _, port := range svc.Spec.Ports {
+			var lb string
+			switch port.Protocol {
+			case v1.ProtocolTCP:
+				lb = tcpLb
+			case v1.ProtocolUDP:
+				lb = udpLb
+			case v1.ProtocolSCTP:
+				lb = sctpLb
+			}
+			if lb == "" {
+				continue
+			}
+			vip := util.JoinHostPort(ingress.IP, port.Port)
+			if err := c.OVNNbClient.SetLoadBalancerVIPExternalTrafficLocal(lb, vip, ""); err != nil {
+				return fmt.Errorf("couldn't clear external local vip marker %s on LB %s: %w", vip, lb, err)
+			}
+		}
+	}
 	return nil
 }
 

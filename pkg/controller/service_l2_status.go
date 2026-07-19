@@ -41,12 +41,6 @@ func indexServiceL2StatusByService(obj any) ([]string, error) {
 	return []string{key}, nil
 }
 
-func (c *Controller) setServiceL2StatusIndexer(indexer cache.Indexer) {
-	c.serviceL2StatusMutex.Lock()
-	defer c.serviceL2StatusMutex.Unlock()
-	c.serviceL2StatusIndexer = indexer
-}
-
 func (c *Controller) getServiceL2StatusNode(namespace, serviceName string) (string, error) {
 	c.serviceL2StatusMutex.RLock()
 	indexer := c.serviceL2StatusIndexer

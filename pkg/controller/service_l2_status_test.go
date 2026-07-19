@@ -31,8 +31,7 @@ func TestGetServiceL2StatusNode(t *testing.T) {
 	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{
 		serviceL2StatusServiceIndex: indexServiceL2StatusByService,
 	})
-	controller := &Controller{}
-	controller.setServiceL2StatusIndexer(indexer)
+	controller := &Controller{serviceL2StatusIndexer: indexer}
 
 	node, err := controller.getServiceL2StatusNode("test-ns", "test-svc")
 	require.NoError(t, err)
@@ -101,4 +100,37 @@ func TestGetEndpointBackendForNode(t *testing.T) {
 	require.Equal(t, []string{"10.0.0.1:8080"}, backends)
 	require.Equal(t, "node-worker-1", externalVIPNodeLSP(endpointSlices, corev1.ServicePort{Name: portName}, "172.20.0.100", worker1))
 	require.Empty(t, externalVIPNodeLSP(endpointSlices, corev1.ServicePort{Name: portName}, "172.20.0.100", "worker-3"))
+}
+
+func TestClearLoadBalancerVIPExternalTrafficLocal(t *testing.T) {
+	fakeController := newFakeController(t)
+	service := &corev1.Service{
+		Spec: corev1.ServiceSpec{
+			Type:                  corev1.ServiceTypeLoadBalancer,
+			ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyTypeCluster,
+			Ports: []corev1.ServicePort{{
+				Port:     80,
+				Protocol: corev1.ProtocolTCP,
+			}},
+		},
+		Status: corev1.ServiceStatus{
+			LoadBalancer: corev1.LoadBalancerStatus{
+				Ingress: []corev1.LoadBalancerIngress{{IP: "10.0.0.10"}},
+			},
+		},
+	}
+
+	fakeController.mockOvnClient.EXPECT().
+		SetLoadBalancerVIPExternalTrafficLocal("tcp-lb", "10.0.0.10:80", "").
+		Return(nil)
+
+	err := fakeController.fakeController.clearLoadBalancerVIPExternalTrafficLocal(
+		service, "tcp-lb", "udp-lb", "sctp-lb",
+	)
+	require.NoError(t, err)
+
+	service.Spec.ExternalTrafficPolicy = corev1.ServiceExternalTrafficPolicyTypeLocal
+	require.NoError(t, fakeController.fakeController.clearLoadBalancerVIPExternalTrafficLocal(
+		service, "tcp-lb", "udp-lb", "sctp-lb",
+	))
 }
