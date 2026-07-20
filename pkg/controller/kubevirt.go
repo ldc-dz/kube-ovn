@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
@@ -33,6 +34,34 @@ func (c *Controller) enqueueUpdateVMIMigration(oldObj, newObj any) {
 		klog.Infof("enqueue update VMI migration %s", key)
 		c.addOrUpdateVMIMigrationQueue.Add(key)
 	}
+}
+
+func (c *Controller) enqueueDeleteVMIMigration(obj any) {
+	var migration *kubevirtv1.VirtualMachineInstanceMigration
+	switch t := obj.(type) {
+	case *kubevirtv1.VirtualMachineInstanceMigration:
+		migration = t
+	case cache.DeletedFinalStateUnknown:
+		v, ok := t.Obj.(*kubevirtv1.VirtualMachineInstanceMigration)
+		if !ok {
+			klog.Warningf("unexpected object type: %T", t.Obj)
+			return
+		}
+		migration = v
+	default:
+		klog.Warningf("unexpected type: %T", obj)
+		return
+	}
+
+	migration = migration.DeepCopy()
+	if migration.DeletionTimestamp.IsZero() {
+		now := metav1.Now()
+		migration.DeletionTimestamp = &now
+	}
+	key := cache.MetaObjectToName(migration).String()
+	c.deletedVMIMigrations.Store(key, migration)
+	klog.Infof("enqueue delete VMI migration %s", key)
+	c.addOrUpdateVMIMigrationQueue.Add(key)
 }
 
 func (c *Controller) enqueueDeleteVM(obj any) {
@@ -93,6 +122,47 @@ func (c *Controller) handleDeleteVM(key string) error {
 	return nil
 }
 
+func migrationNeedsLSPSetup(phase kubevirtv1.VirtualMachineInstanceMigrationPhase) bool {
+	switch phase {
+	case kubevirtv1.MigrationPending,
+		kubevirtv1.MigrationScheduling,
+		kubevirtv1.MigrationScheduled,
+		kubevirtv1.MigrationPreparingTarget,
+		kubevirtv1.MigrationTargetReady,
+		kubevirtv1.MigrationRunning,
+		kubevirtv1.MigrationWaitingForSync,
+		kubevirtv1.MigrationSynchronizing:
+		return true
+	default:
+		return false
+	}
+}
+
+func activeMigrationTargetPod(pods []*corev1.Pod) (*corev1.Pod, error) {
+	active := make([]*corev1.Pod, 0, len(pods))
+	for _, pod := range pods {
+		if !pod.DeletionTimestamp.IsZero() {
+			continue
+		}
+		if pod.Status.Phase != corev1.PodPending && pod.Status.Phase != corev1.PodRunning {
+			continue
+		}
+		active = append(active, pod)
+	}
+	if len(active) != 1 {
+		return nil, fmt.Errorf("expected one non-terminating Pending or Running target launcher pod, got %d active of %d total", len(active), len(pods))
+	}
+	return active[0], nil
+}
+
+func (c *Controller) setOwnedMigrationOptions(portName, sourceNode, targetNode, migrationUID string) error {
+	return c.OVNNbClient.SetLogicalSwitchPortMigrateOptionsOwned(portName, sourceNode, targetNode, migrationUID)
+}
+
+func (c *Controller) resetOwnedMigrationOptions(portName, migrationUID string, migratedFailed bool) error {
+	return c.OVNNbClient.ResetLogicalSwitchPortMigrateOptionsOwned(portName, migrationUID, migratedFailed)
+}
+
 func (c *Controller) handleAddOrUpdateVMIMigration(key string) error {
 	namespace, name, err := cache.SplitMetaNamespaceKey(key)
 	if err != nil {
@@ -102,22 +172,33 @@ func (c *Controller) handleAddOrUpdateVMIMigration(key string) error {
 
 	vmiMigration, err := c.config.KubevirtClient.VirtualMachineInstanceMigration(namespace).Get(context.TODO(), name, metav1.GetOptions{})
 	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("failed to get VMI migration by key %s: %w", key, err))
-		return err
-	}
-	if vmiMigration.Status.MigrationState == nil {
-		klog.V(3).Infof("VirtualMachineInstanceMigration %s migration state is nil, skipping", key)
-		return nil
+		if !k8serrors.IsNotFound(err) {
+			utilruntime.HandleError(fmt.Errorf("failed to get VMI migration by key %s: %w", key, err))
+			return err
+		}
+		deleted, ok := c.deletedVMIMigrations.Load(key)
+		if !ok {
+			return nil
+		}
+		vmiMigration = deleted.(*kubevirtv1.VirtualMachineInstanceMigration)
 	}
 
 	vmi, err := c.config.KubevirtClient.VirtualMachineInstance(namespace).Get(context.TODO(), vmiMigration.Spec.VMIName, metav1.GetOptions{})
 	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("failed to get VMI by name %s: %w", vmiMigration.Spec.VMIName, err))
-		return err
+		if k8serrors.IsNotFound(err) && !vmiMigration.DeletionTimestamp.IsZero() {
+			vmi = &kubevirtv1.VirtualMachineInstance{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: namespace,
+					Name:      vmiMigration.Spec.VMIName,
+				},
+			}
+		} else {
+			utilruntime.HandleError(fmt.Errorf("failed to get VMI by name %s: %w", vmiMigration.Spec.VMIName, err))
+			return err
+		}
 	}
 
-	// use VirtualMachineInstance's MigrationState because VirtualMachineInstanceMigration's MigrationState is not updated until migration finished
-	var srcNodeName, targetNodeName string
+	var sourceNode string
 	if vmi.Status.MigrationState != nil && vmi.Status.MigrationState.MigrationUID == vmiMigration.UID {
 		klog.Infof("current vmiMigration %s status %s, target Node %s, source Node %s, target Pod %s, source Pod %s", key,
 			vmiMigration.Status.Phase,
@@ -125,20 +206,11 @@ func (c *Controller) handleAddOrUpdateVMIMigration(key string) error {
 			vmi.Status.MigrationState.SourceNode,
 			vmi.Status.MigrationState.TargetPod,
 			vmi.Status.MigrationState.SourcePod)
-		srcNodeName = vmi.Status.MigrationState.SourceNode
-		targetNodeName = vmi.Status.MigrationState.TargetNode
+		sourceNode = vmi.Status.MigrationState.SourceNode
+	} else if vmi.Status.MigrationState != nil {
+		klog.Infof("current vmiMigration %s status %s, vmi MigrationState is stale", key, vmiMigration.Status.Phase)
 	} else {
-		if vmi.Status.MigrationState != nil {
-			klog.Infof("current vmiMigration %s status %s, vmi MigrationState is stale", key, vmiMigration.Status.Phase)
-		} else {
-			klog.Infof("current vmiMigration %s status %s, vmi MigrationState is nil", key, vmiMigration.Status.Phase)
-		}
-		// If we're at an end state and the vmi migration state is stale or nil, we're probably looking at an old migration
-		// either way, we can't proceed since we don't have the source and target nodes for resetting the migrate options
-		if vmiMigration.Status.Phase == kubevirtv1.MigrationSucceeded || vmiMigration.Status.Phase == kubevirtv1.MigrationFailed {
-			klog.V(3).Infof("VirtualMachineInstanceMigration %s migration state is Succeeded/Failed but VMI migration state is stale or nil, skipping", key)
-			return nil
-		}
+		klog.Infof("current vmiMigration %s status %s, vmi MigrationState is nil", key, vmiMigration.Status.Phase)
 	}
 
 	lsps, err := c.OVNNbClient.ListNormalLogicalSwitchPorts(c.config.EnableExternalVpc, map[string]string{"pod": fmt.Sprintf("%s/%s", vmi.Namespace, vmi.Name)})
@@ -151,86 +223,75 @@ func (c *Controller) handleAddOrUpdateVMIMigration(key string) error {
 	for _, lsp := range lsps {
 		portNames = append(portNames, lsp.Name)
 	}
-
 	klog.Infof("collected port names of vmi %s, port names are %v", vmi.Name, strings.Join(portNames, ", "))
 
-	switch vmiMigration.Status.Phase {
-	case kubevirtv1.MigrationScheduling:
+	migrationUID := string(vmiMigration.UID)
+	if !vmiMigration.DeletionTimestamp.IsZero() {
+		migratedFailed := vmiMigration.Status.Phase != kubevirtv1.MigrationSucceeded
+		for _, portName := range portNames {
+			if err := c.resetOwnedMigrationOptions(portName, migrationUID, migratedFailed); err != nil {
+				return fmt.Errorf("failed to reset deleted migration lsp %s: %w", portName, err)
+			}
+		}
+		c.deletedVMIMigrations.Delete(key)
+		return nil
+	}
+
+	if migrationNeedsLSPSetup(vmiMigration.Status.Phase) {
 		selector, err := metav1.LabelSelectorAsSelector(&metav1.LabelSelector{
 			MatchLabels: map[string]string{
-				kubevirtv1.MigrationJobLabel: string(vmiMigration.UID),
+				kubevirtv1.MigrationJobLabel: migrationUID,
+				"kubevirt.io":                "virt-launcher",
 			},
 		})
 		if err != nil {
-			err = fmt.Errorf("failed to create label selector for migration job UID %s: %w", vmiMigration.UID, err)
-			klog.Error(err)
-			return err
+			return fmt.Errorf("failed to create label selector for migration job UID %s: %w", vmiMigration.UID, err)
 		}
 
 		pods, err := c.podsLister.Pods(vmiMigration.Namespace).List(selector)
 		if err != nil {
-			err = fmt.Errorf("failed to list pods with migration job UID %s: %w", vmiMigration.UID, err)
-			klog.Error(err)
-			return err
+			return fmt.Errorf("failed to list target pods with migration job UID %s: %w", vmiMigration.UID, err)
+		}
+		targetPod, err := activeMigrationTargetPod(pods)
+		if err != nil {
+			return fmt.Errorf("migration job UID %s in phase %s: %w", vmiMigration.UID, vmiMigration.Status.Phase, err)
 		}
 
-		if len(pods) > 0 {
-			targetPod := pods[0]
-			// During MigrationScheduling phase, use vmi.Status.NodeName if SourceNode is empty
-			// because vmi.Status.MigrationState may not be fully synchronized yet
-			sourceNode := srcNodeName
-			if sourceNode == "" {
-				sourceNode = vmi.Status.NodeName
-			}
-
-			if sourceNode == "" || targetPod.Spec.NodeName == "" || sourceNode == targetPod.Spec.NodeName {
-				klog.Warningf("VM pod %s/%s migration setup skipped, source node: %s, target node: %s (migration job UID: %s)",
-					targetPod.Namespace, targetPod.Name, sourceNode, targetPod.Spec.NodeName, vmiMigration.UID)
-				// The source or target node may not be known yet while the migration is still
-				// in the Scheduling phase; this produces no further phase-change event, so
-				// return an error to requeue with rate limiting and retry once scheduling
-				// completes, instead of dropping the event.
-				// https://github.com/kubeovn/kube-ovn/issues/6823
-				if sourceNode == "" || targetPod.Spec.NodeName == "" {
-					return fmt.Errorf("VM pod %s/%s migration setup deferred, source node %q, target node %q not ready yet (migration job UID %s)",
-						targetPod.Namespace, targetPod.Name, sourceNode, targetPod.Spec.NodeName, vmiMigration.UID)
-				}
-				return nil
-			}
-
-			klog.Infof("VM pod %s/%s is migrating from %s to %s (migration job UID: %s)",
+		if sourceNode == "" {
+			sourceNode = vmi.Status.NodeName
+		}
+		if sourceNode == "" || targetPod.Spec.NodeName == "" {
+			return fmt.Errorf("VM pod %s/%s migration setup deferred, source node %q, target node %q not ready yet (migration job UID %s)",
 				targetPod.Namespace, targetPod.Name, sourceNode, targetPod.Spec.NodeName, vmiMigration.UID)
+		}
+		if sourceNode == targetPod.Spec.NodeName {
+			return fmt.Errorf("VM pod %s/%s migration source and target are both %s (migration job UID %s)",
+				targetPod.Namespace, targetPod.Name, sourceNode, vmiMigration.UID)
+		}
 
-			for _, portName := range portNames {
-				if err := c.OVNNbClient.SetLogicalSwitchPortMigrateOptions(portName, sourceNode, targetPod.Spec.NodeName); err != nil {
-					err = fmt.Errorf("failed to set migrate options for VM pod lsp %s: %w", portName, err)
-					klog.Error(err)
-					return err
-				}
-				klog.Infof("successfully set migrate options for lsp %s from %s to %s", portName, sourceNode, targetPod.Spec.NodeName)
+		klog.Infof("VM pod %s/%s is migrating from %s to %s (migration job UID: %s, phase: %s)",
+			targetPod.Namespace, targetPod.Name, sourceNode, targetPod.Spec.NodeName, vmiMigration.UID, vmiMigration.Status.Phase)
+		for _, portName := range portNames {
+			if err := c.setOwnedMigrationOptions(portName, sourceNode, targetPod.Spec.NodeName, migrationUID); err != nil {
+				return err
 			}
-		} else {
-			klog.Warningf("target pod not yet created for migration job UID %s in phase %s, waiting for pod creation",
-				vmiMigration.UID, vmiMigration.Status.Phase)
-			return nil
+			klog.Infof("successfully set migrate options for lsp %s from %s to %s", portName, sourceNode, targetPod.Spec.NodeName)
 		}
+		return nil
+	}
+
+	var migratedFailed bool
+	switch vmiMigration.Status.Phase {
 	case kubevirtv1.MigrationSucceeded:
-		for _, portName := range portNames {
-			klog.Infof("migrate end reset options for lsp %s from %s to %s, migration succeeded", portName, srcNodeName, targetNodeName)
-			if err := c.OVNNbClient.ResetLogicalSwitchPortMigrateOptions(portName, srcNodeName, targetNodeName, false); err != nil {
-				err = fmt.Errorf("failed to clean migrate options for lsp %s, %w", portName, err)
-				klog.Error(err)
-				return err
-			}
-		}
+		migratedFailed = false
 	case kubevirtv1.MigrationFailed:
-		for _, portName := range portNames {
-			klog.Infof("migrate end reset options for lsp %s from %s to %s, migration failed", portName, srcNodeName, targetNodeName)
-			if err := c.OVNNbClient.ResetLogicalSwitchPortMigrateOptions(portName, srcNodeName, targetNodeName, true); err != nil {
-				err = fmt.Errorf("failed to clean migrate options for lsp %s, %w", portName, err)
-				klog.Error(err)
-				return err
-			}
+		migratedFailed = true
+	default:
+		return nil
+	}
+	for _, portName := range portNames {
+		if err := c.resetOwnedMigrationOptions(portName, migrationUID, migratedFailed); err != nil {
+			return fmt.Errorf("failed to clean migrate options for lsp %s: %w", portName, err)
 		}
 	}
 	return nil
@@ -262,15 +323,11 @@ func (c *Controller) StartKubevirtInformerFactory(ctx context.Context, kubevirtI
 					vmiMigrationInformer := kubevirtInformerFactory.VirtualMachineInstanceMigration()
 					vmInformer := kubevirtInformerFactory.VirtualMachine()
 
-					kubevirtInformerFactory.Start(ctx.Done())
-					if !cache.WaitForCacheSync(ctx.Done(), vmiMigrationInformer.HasSynced, vmInformer.HasSynced) {
-						util.LogFatalAndExit(nil, "failed to wait for kubevirt caches to sync")
-					}
-
 					if c.config.EnableLiveMigrationOptimize {
 						if _, err := vmiMigrationInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 							AddFunc:    c.enqueueAddVMIMigration,
 							UpdateFunc: c.enqueueUpdateVMIMigration,
+							DeleteFunc: c.enqueueDeleteVMIMigration,
 						}); err != nil {
 							util.LogFatalAndExit(err, "failed to add VMI Migration event handler")
 						}
@@ -280,6 +337,10 @@ func (c *Controller) StartKubevirtInformerFactory(ctx context.Context, kubevirtI
 						DeleteFunc: c.enqueueDeleteVM,
 					}); err != nil {
 						util.LogFatalAndExit(err, "failed to add vm event handler")
+					}
+					kubevirtInformerFactory.Start(ctx.Done())
+					if !cache.WaitForCacheSync(ctx.Done(), vmiMigrationInformer.HasSynced, vmInformer.HasSynced) {
+						util.LogFatalAndExit(nil, "failed to wait for kubevirt caches to sync")
 					}
 					return
 				}
