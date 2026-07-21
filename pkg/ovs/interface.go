@@ -122,11 +122,13 @@ type LogicalSwitchPort interface {
 	ListLogicalSwitchPortsWithLegacyExternalIDs() ([]ovnnb.LogicalSwitchPort, error)
 	GetLogicalSwitchPort(lspName string, ignoreNotFound bool) (*ovnnb.LogicalSwitchPort, error)
 	LogicalSwitchPortExists(name string) (bool, error)
-	SetLogicalSwitchPortActivationStrategy(lspName, chassis string) error
+	SetLogicalSwitchPortActivationStrategy(lspName, chassis string, protectedMigrationUIDs ...string) error
 	// vm live migrate
 	SetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, targetNodeName string) error
 	ResetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, targetNodeName string, migratedFail bool) error
-	CleanLogicalSwitchPortMigrateOptions(lspName string) error
+	SetLogicalSwitchPortMigrateOptionsOwned(lspName, srcNodeName, targetNodeName, migrationUID string) error
+	ResetLogicalSwitchPortMigrateOptionsOwned(lspName, migrationUID string, migratedFail bool) error
+	CleanLogicalSwitchPortMigrateOptions(lspName string, protectedMigrationUIDs ...string) error
 }
 
 type LoadBalancer interface {

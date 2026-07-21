@@ -2386,6 +2386,74 @@ func (suite *OvnClientTestSuite) testSetLogicalSwitchPortMigrateOptions() {
 	})
 }
 
+func (suite *OvnClientTestSuite) testOwnedLogicalSwitchPortMigrateOptions() {
+	t := suite.T()
+	t.Parallel()
+	nbClient := suite.ovnNBClient
+	lspName := "test-owned-migrate-options-lsp"
+	lsName := "test-owned-migrate-options-ls"
+
+	require.NoError(t, nbClient.CreateBareLogicalSwitch(lsName))
+	require.NoError(t, nbClient.CreateBareLogicalSwitchPort(lsName, lspName, "unknown", ""))
+
+	require.NoError(t, nbClient.SetLogicalSwitchPortMigrateOptionsOwned(lspName, "node-a", "node-b", "migration-1"))
+	require.NoError(t, nbClient.SetLogicalSwitchPortMigrateOptionsOwned(lspName, "node-a", "node-b", "migration-1"))
+	lsp, err := nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"requested-chassis":   "node-a,node-b",
+		"activation-strategy": "rarp",
+		migrationOwnerOption:  "migration-1",
+	}, lsp.Options)
+
+	require.NoError(t, nbClient.SetLogicalSwitchPortActivationStrategy(lspName, "node-b", "migration-1"))
+	require.NoError(t, nbClient.CleanLogicalSwitchPortMigrateOptions(lspName, "migration-1"))
+	lsp, err = nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{
+		"requested-chassis":   "node-a,node-b",
+		"activation-strategy": "rarp",
+		migrationOwnerOption:  "migration-1",
+	}, lsp.Options)
+
+	require.NoError(t, nbClient.ResetLogicalSwitchPortMigrateOptionsOwned(lspName, "migration-1", true))
+	lsp, err = nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.Equal(t, "node-a", lsp.Options["requested-chassis"])
+	require.NotContains(t, lsp.Options, "activation-strategy")
+	require.NotContains(t, lsp.Options, migrationOwnerOption)
+
+	require.NoError(t, nbClient.SetLogicalSwitchPortMigrateOptionsOwned(lspName, "node-a", "node-b", "migration-1"))
+	require.NoError(t, nbClient.SetLogicalSwitchPortMigrateOptionsOwned(lspName, "node-b", "node-a", "migration-2"))
+	require.NoError(t, nbClient.ResetLogicalSwitchPortMigrateOptionsOwned(lspName, "migration-1", true))
+	lsp, err = nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.Equal(t, "node-b,node-a", lsp.Options["requested-chassis"])
+	require.Equal(t, "migration-2", lsp.Options[migrationOwnerOption])
+
+	require.NoError(t, nbClient.ResetLogicalSwitchPortMigrateOptionsOwned(lspName, "migration-2", false))
+	lsp, err = nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.Equal(t, "node-a", lsp.Options["requested-chassis"])
+	require.NotContains(t, lsp.Options, migrationOwnerOption)
+
+	require.NoError(t, nbClient.SetLogicalSwitchPortMigrateOptionsOwned(lspName, "node-a", "node-b", "stale-migration"))
+	require.NoError(t, nbClient.SetLogicalSwitchPortActivationStrategy(lspName, "node-c"))
+	lsp, err = nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.Equal(t, "node-c,node-c", lsp.Options["requested-chassis"])
+	require.Equal(t, "rarp", lsp.Options["activation-strategy"])
+	require.NotContains(t, lsp.Options, migrationOwnerOption)
+
+	require.NoError(t, nbClient.SetLogicalSwitchPortMigrateOptionsOwned(lspName, "node-c", "node-d", "stale-migration"))
+	require.NoError(t, nbClient.CleanLogicalSwitchPortMigrateOptions(lspName))
+	lsp, err = nbClient.GetLogicalSwitchPort(lspName, false)
+	require.NoError(t, err)
+	require.NotContains(t, lsp.Options, "requested-chassis")
+	require.NotContains(t, lsp.Options, "activation-strategy")
+	require.NotContains(t, lsp.Options, migrationOwnerOption)
+}
+
 func (suite *OvnClientTestSuite) testGetLogicalSwitchPortMigrateOptions() {
 	t := suite.T()
 	t.Parallel()

@@ -313,6 +313,10 @@ func (suite *OvnClientTestSuite) Test_SetLogicalSwitchPortMigrateOptions() {
 	suite.testSetLogicalSwitchPortMigrateOptions()
 }
 
+func (suite *OvnClientTestSuite) Test_OwnedLogicalSwitchPortMigrateOptions() {
+	suite.testOwnedLogicalSwitchPortMigrateOptions()
+}
+
 func (suite *OvnClientTestSuite) Test_GetLogicalSwitchPortMigrateOptions() {
 	suite.testGetLogicalSwitchPortMigrateOptions()
 }

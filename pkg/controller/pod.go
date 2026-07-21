@@ -1074,7 +1074,11 @@ func (c *Controller) reconcileRouteSubnets(pod *v1.Pod, needRoutePodNets []*kube
 		}
 
 		if pod.Annotations[fmt.Sprintf(util.ActivationStrategyTemplate, podNet.ProviderName)] != "" {
-			if err := c.OVNNbClient.SetLogicalSwitchPortActivationStrategy(portName, pod.Spec.NodeName); err != nil {
+			protectedMigrationUIDs := make([]string, 0, 1)
+			if uid := pod.Labels[kubevirtv1.MigrationJobLabel]; uid != "" {
+				protectedMigrationUIDs = append(protectedMigrationUIDs, uid)
+			}
+			if err := c.OVNNbClient.SetLogicalSwitchPortActivationStrategy(portName, pod.Spec.NodeName, protectedMigrationUIDs...); err != nil {
 				klog.Errorf("failed to set activation strategy for lsp %s: %v", portName, err)
 				return err
 			}
@@ -1169,8 +1173,12 @@ func (c *Controller) handleDeletePod(key string) (err error) {
 	var hasAliveVMSibling bool
 	isVMPod, vmName := isVMPod(pod)
 	if isVMPod && c.config.EnableKeepVMIP {
+		protectedMigrationUIDs, err := c.liveVMIMigrationUIDs(pod.Namespace, vmName)
+		if err != nil {
+			return err
+		}
 		for _, port := range ports {
-			if err := c.OVNNbClient.CleanLogicalSwitchPortMigrateOptions(port.Name); err != nil {
+			if err := c.OVNNbClient.CleanLogicalSwitchPortMigrateOptions(port.Name, protectedMigrationUIDs...); err != nil {
 				err = fmt.Errorf("failed to clean migrate options for vm lsp %s, %w", port.Name, err)
 				klog.Error(err)
 				return err
@@ -2722,6 +2730,24 @@ func (c *Controller) cleanStaleVMAttachmentIPs(pod *v1.Pod, podName string) {
 			}
 		}
 	}
+}
+
+func (c *Controller) liveVMIMigrationUIDs(namespace, vmiName string) ([]string, error) {
+	if c.config.KubevirtClient == nil {
+		return nil, nil
+	}
+	migrations, err := c.config.KubevirtClient.VirtualMachineInstanceMigration(namespace).List(context.TODO(), metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list VMI migrations for %s/%s: %w", namespace, vmiName, err)
+	}
+	uids := make([]string, 0, len(migrations.Items))
+	for i := range migrations.Items {
+		migration := &migrations.Items[i]
+		if migration.Spec.VMIName == vmiName && migration.UID != "" {
+			uids = append(uids, string(migration.UID))
+		}
+	}
+	return uids, nil
 }
 
 func isVMPod(pod *v1.Pod) (bool, string) {

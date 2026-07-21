@@ -307,6 +307,7 @@ type Controller struct {
 	addOrUpdateCsrQueue workqueue.TypedRateLimitingInterface[string]
 
 	addOrUpdateVMIMigrationQueue workqueue.TypedRateLimitingInterface[string]
+	deletedVMIMigrations         sync.Map
 	deleteVMQueue                workqueue.TypedRateLimitingInterface[string]
 	kubevirtInformerFactory      informer.KubeVirtInformerFactory
 

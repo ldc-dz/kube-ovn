@@ -1131,17 +1131,22 @@ func (m *MockLogicalSwitchPort) EXPECT() *MockLogicalSwitchPortMockRecorder {
 }
 
 // CleanLogicalSwitchPortMigrateOptions mocks base method.
-func (m *MockLogicalSwitchPort) CleanLogicalSwitchPortMigrateOptions(lspName string) error {
+func (m *MockLogicalSwitchPort) CleanLogicalSwitchPortMigrateOptions(lspName string, protectedMigrationUIDs ...string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CleanLogicalSwitchPortMigrateOptions", lspName)
+	varargs := []any{lspName}
+	for _, a := range protectedMigrationUIDs {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "CleanLogicalSwitchPortMigrateOptions", varargs...)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // CleanLogicalSwitchPortMigrateOptions indicates an expected call of CleanLogicalSwitchPortMigrateOptions.
-func (mr *MockLogicalSwitchPortMockRecorder) CleanLogicalSwitchPortMigrateOptions(lspName any) *gomock.Call {
+func (mr *MockLogicalSwitchPortMockRecorder) CleanLogicalSwitchPortMigrateOptions(lspName any, protectedMigrationUIDs ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CleanLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockLogicalSwitchPort)(nil).CleanLogicalSwitchPortMigrateOptions), lspName)
+	varargs := append([]any{lspName}, protectedMigrationUIDs...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CleanLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockLogicalSwitchPort)(nil).CleanLogicalSwitchPortMigrateOptions), varargs...)
 }
 
 // CreateBareLogicalSwitchPort mocks base method.
@@ -1380,18 +1385,37 @@ func (mr *MockLogicalSwitchPortMockRecorder) ResetLogicalSwitchPortMigrateOption
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockLogicalSwitchPort)(nil).ResetLogicalSwitchPortMigrateOptions), lspName, srcNodeName, targetNodeName, migratedFail)
 }
 
-// SetLogicalSwitchPortActivationStrategy mocks base method.
-func (m *MockLogicalSwitchPort) SetLogicalSwitchPortActivationStrategy(lspName, chassis string) error {
+// ResetLogicalSwitchPortMigrateOptionsOwned mocks base method.
+func (m *MockLogicalSwitchPort) ResetLogicalSwitchPortMigrateOptionsOwned(lspName, migrationUID string, migratedFail bool) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetLogicalSwitchPortActivationStrategy", lspName, chassis)
+	ret := m.ctrl.Call(m, "ResetLogicalSwitchPortMigrateOptionsOwned", lspName, migrationUID, migratedFail)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ResetLogicalSwitchPortMigrateOptionsOwned indicates an expected call of ResetLogicalSwitchPortMigrateOptionsOwned.
+func (mr *MockLogicalSwitchPortMockRecorder) ResetLogicalSwitchPortMigrateOptionsOwned(lspName, migrationUID, migratedFail any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetLogicalSwitchPortMigrateOptionsOwned", reflect.TypeOf((*MockLogicalSwitchPort)(nil).ResetLogicalSwitchPortMigrateOptionsOwned), lspName, migrationUID, migratedFail)
+}
+
+// SetLogicalSwitchPortActivationStrategy mocks base method.
+func (m *MockLogicalSwitchPort) SetLogicalSwitchPortActivationStrategy(lspName, chassis string, protectedMigrationUIDs ...string) error {
+	m.ctrl.T.Helper()
+	varargs := []any{lspName, chassis}
+	for _, a := range protectedMigrationUIDs {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "SetLogicalSwitchPortActivationStrategy", varargs...)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // SetLogicalSwitchPortActivationStrategy indicates an expected call of SetLogicalSwitchPortActivationStrategy.
-func (mr *MockLogicalSwitchPortMockRecorder) SetLogicalSwitchPortActivationStrategy(lspName, chassis any) *gomock.Call {
+func (mr *MockLogicalSwitchPortMockRecorder) SetLogicalSwitchPortActivationStrategy(lspName, chassis any, protectedMigrationUIDs ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortActivationStrategy", reflect.TypeOf((*MockLogicalSwitchPort)(nil).SetLogicalSwitchPortActivationStrategy), lspName, chassis)
+	varargs := append([]any{lspName, chassis}, protectedMigrationUIDs...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortActivationStrategy", reflect.TypeOf((*MockLogicalSwitchPort)(nil).SetLogicalSwitchPortActivationStrategy), varargs...)
 }
 
 // SetLogicalSwitchPortArpProxy mocks base method.
@@ -1448,6 +1472,20 @@ func (m *MockLogicalSwitchPort) SetLogicalSwitchPortMigrateOptions(lspName, srcN
 func (mr *MockLogicalSwitchPortMockRecorder) SetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, targetNodeName any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockLogicalSwitchPort)(nil).SetLogicalSwitchPortMigrateOptions), lspName, srcNodeName, targetNodeName)
+}
+
+// SetLogicalSwitchPortMigrateOptionsOwned mocks base method.
+func (m *MockLogicalSwitchPort) SetLogicalSwitchPortMigrateOptionsOwned(lspName, srcNodeName, targetNodeName, migrationUID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetLogicalSwitchPortMigrateOptionsOwned", lspName, srcNodeName, targetNodeName, migrationUID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetLogicalSwitchPortMigrateOptionsOwned indicates an expected call of SetLogicalSwitchPortMigrateOptionsOwned.
+func (mr *MockLogicalSwitchPortMockRecorder) SetLogicalSwitchPortMigrateOptionsOwned(lspName, srcNodeName, targetNodeName, migrationUID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortMigrateOptionsOwned", reflect.TypeOf((*MockLogicalSwitchPort)(nil).SetLogicalSwitchPortMigrateOptionsOwned), lspName, srcNodeName, targetNodeName, migrationUID)
 }
 
 // SetLogicalSwitchPortSecurity mocks base method.
@@ -3424,17 +3462,22 @@ func (mr *MockNbClientMockRecorder) BatchDeleteLogicalRouterStaticRoute(lrName, 
 }
 
 // CleanLogicalSwitchPortMigrateOptions mocks base method.
-func (m *MockNbClient) CleanLogicalSwitchPortMigrateOptions(lspName string) error {
+func (m *MockNbClient) CleanLogicalSwitchPortMigrateOptions(lspName string, protectedMigrationUIDs ...string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CleanLogicalSwitchPortMigrateOptions", lspName)
+	varargs := []any{lspName}
+	for _, a := range protectedMigrationUIDs {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "CleanLogicalSwitchPortMigrateOptions", varargs...)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // CleanLogicalSwitchPortMigrateOptions indicates an expected call of CleanLogicalSwitchPortMigrateOptions.
-func (mr *MockNbClientMockRecorder) CleanLogicalSwitchPortMigrateOptions(lspName any) *gomock.Call {
+func (mr *MockNbClientMockRecorder) CleanLogicalSwitchPortMigrateOptions(lspName any, protectedMigrationUIDs ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CleanLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockNbClient)(nil).CleanLogicalSwitchPortMigrateOptions), lspName)
+	varargs := append([]any{lspName}, protectedMigrationUIDs...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CleanLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockNbClient)(nil).CleanLogicalSwitchPortMigrateOptions), varargs...)
 }
 
 // CleanNoParentKeyAcls mocks base method.
@@ -5337,6 +5380,20 @@ func (mr *MockNbClientMockRecorder) ResetLogicalSwitchPortMigrateOptions(lspName
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockNbClient)(nil).ResetLogicalSwitchPortMigrateOptions), lspName, srcNodeName, targetNodeName, migratedFail)
 }
 
+// ResetLogicalSwitchPortMigrateOptionsOwned mocks base method.
+func (m *MockNbClient) ResetLogicalSwitchPortMigrateOptionsOwned(lspName, migrationUID string, migratedFail bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResetLogicalSwitchPortMigrateOptionsOwned", lspName, migrationUID, migratedFail)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ResetLogicalSwitchPortMigrateOptionsOwned indicates an expected call of ResetLogicalSwitchPortMigrateOptionsOwned.
+func (mr *MockNbClientMockRecorder) ResetLogicalSwitchPortMigrateOptionsOwned(lspName, migrationUID, migratedFail any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResetLogicalSwitchPortMigrateOptionsOwned", reflect.TypeOf((*MockNbClient)(nil).ResetLogicalSwitchPortMigrateOptionsOwned), lspName, migrationUID, migratedFail)
+}
+
 // SGLostACL mocks base method.
 func (m *MockNbClient) SGLostACL(sg *v1.SecurityGroup) (bool, error) {
 	m.ctrl.T.Helper()
@@ -5423,17 +5480,22 @@ func (mr *MockNbClientMockRecorder) SetLogicalRouterPortHAChassisGroup(lrpName, 
 }
 
 // SetLogicalSwitchPortActivationStrategy mocks base method.
-func (m *MockNbClient) SetLogicalSwitchPortActivationStrategy(lspName, chassis string) error {
+func (m *MockNbClient) SetLogicalSwitchPortActivationStrategy(lspName, chassis string, protectedMigrationUIDs ...string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "SetLogicalSwitchPortActivationStrategy", lspName, chassis)
+	varargs := []any{lspName, chassis}
+	for _, a := range protectedMigrationUIDs {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "SetLogicalSwitchPortActivationStrategy", varargs...)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // SetLogicalSwitchPortActivationStrategy indicates an expected call of SetLogicalSwitchPortActivationStrategy.
-func (mr *MockNbClientMockRecorder) SetLogicalSwitchPortActivationStrategy(lspName, chassis any) *gomock.Call {
+func (mr *MockNbClientMockRecorder) SetLogicalSwitchPortActivationStrategy(lspName, chassis any, protectedMigrationUIDs ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortActivationStrategy", reflect.TypeOf((*MockNbClient)(nil).SetLogicalSwitchPortActivationStrategy), lspName, chassis)
+	varargs := append([]any{lspName, chassis}, protectedMigrationUIDs...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortActivationStrategy", reflect.TypeOf((*MockNbClient)(nil).SetLogicalSwitchPortActivationStrategy), varargs...)
 }
 
 // SetLogicalSwitchPortArpProxy mocks base method.
@@ -5490,6 +5552,20 @@ func (m *MockNbClient) SetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, 
 func (mr *MockNbClientMockRecorder) SetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, targetNodeName any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortMigrateOptions", reflect.TypeOf((*MockNbClient)(nil).SetLogicalSwitchPortMigrateOptions), lspName, srcNodeName, targetNodeName)
+}
+
+// SetLogicalSwitchPortMigrateOptionsOwned mocks base method.
+func (m *MockNbClient) SetLogicalSwitchPortMigrateOptionsOwned(lspName, srcNodeName, targetNodeName, migrationUID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetLogicalSwitchPortMigrateOptionsOwned", lspName, srcNodeName, targetNodeName, migrationUID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetLogicalSwitchPortMigrateOptionsOwned indicates an expected call of SetLogicalSwitchPortMigrateOptionsOwned.
+func (mr *MockNbClientMockRecorder) SetLogicalSwitchPortMigrateOptionsOwned(lspName, srcNodeName, targetNodeName, migrationUID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetLogicalSwitchPortMigrateOptionsOwned", reflect.TypeOf((*MockNbClient)(nil).SetLogicalSwitchPortMigrateOptionsOwned), lspName, srcNodeName, targetNodeName, migrationUID)
 }
 
 // SetLogicalSwitchPortSecurity mocks base method.

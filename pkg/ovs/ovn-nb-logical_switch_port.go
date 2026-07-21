@@ -1046,7 +1046,7 @@ func getLogicalSwitchPortSgs(lsp *ovnnb.LogicalSwitchPort) *strset.Set {
 }
 
 // SetLogicalSwitchPortActivationStrategy sets activation-strategy to rarp for the logical switch port
-func (c *OVNNbClient) SetLogicalSwitchPortActivationStrategy(lspName, chassis string) error {
+func (c *OVNNbClient) SetLogicalSwitchPortActivationStrategy(lspName, chassis string, protectedMigrationUIDs ...string) error {
 	lsp, err := c.GetLogicalSwitchPort(lspName, false)
 	if err != nil {
 		klog.Errorf("failed to get logical switch port %s: %v", lspName, err)
@@ -1059,6 +1059,13 @@ func (c *OVNNbClient) SetLogicalSwitchPortActivationStrategy(lspName, chassis st
 		return err
 	}
 
+	if lsp.Options != nil {
+		if owner := lsp.Options[migrationOwnerOption]; owner != "" && slices.Contains(protectedMigrationUIDs, owner) {
+			klog.Infof("logical switch port %s has live owned migration options; preserving them", lspName)
+			return nil
+		}
+		delete(lsp.Options, migrationOwnerOption)
+	}
 	if lsp.Options != nil && lsp.Options["requested-chassis"] != "" {
 		delete(lsp.Options, "requested-chassis")
 		delete(lsp.Options, "activation-strategy")
@@ -1081,6 +1088,8 @@ func (c *OVNNbClient) SetLogicalSwitchPortActivationStrategy(lspName, chassis st
 
 	return nil
 }
+
+const migrationOwnerOption = "kube-ovn-migration-uid"
 
 // SetLogicalSwitchPortMigrateOptions set logical switch port options of migrate
 func (c *OVNNbClient) SetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, targetNodeName string) error {
@@ -1124,6 +1133,49 @@ func (c *OVNNbClient) SetLogicalSwitchPortMigrateOptions(lspName, srcNodeName, t
 		err = fmt.Errorf("failed to set migrator logical switch port %s options requested chassis %s: %w", lspName, requestedChassis, err)
 		klog.Error(err)
 		return err
+	}
+	return nil
+}
+
+// SetLogicalSwitchPortMigrateOptionsOwned atomically associates migration
+// options with the VMIM that installed them.
+func (c *OVNNbClient) SetLogicalSwitchPortMigrateOptionsOwned(lspName, srcNodeName, targetNodeName, migrationUID string) error {
+	if migrationUID == "" {
+		return fmt.Errorf("migration UID can not be empty on migrator port %s", lspName)
+	}
+	if srcNodeName == "" || targetNodeName == "" {
+		return fmt.Errorf("src and target node can not be empty on migrator port %s", lspName)
+	}
+	if srcNodeName == targetNodeName {
+		return fmt.Errorf("src and target node can not be the same on migrator port %s", lspName)
+	}
+
+	lsp, currentSource, currentTarget, err := c.GetLogicalSwitchPortMigrateOptions(lspName)
+	if err != nil {
+		return err
+	}
+	if lsp.Options == nil {
+		lsp.Options = make(map[string]string, 3)
+	}
+	if owner := lsp.Options[migrationOwnerOption]; owner != "" && owner != migrationUID {
+		// KubeVirt serializes migrations for a VMI. A new active VMIM is
+		// authoritative and may safely replace an owner left by a completed
+		// migration or controller restart. UID-checked reset prevents the old
+		// VMIM's delayed cleanup from touching the new options.
+		klog.Warningf("replacing migration owner %s on logical switch port %s with %s", owner, lspName, migrationUID)
+	}
+	if lsp.Options[migrationOwnerOption] == migrationUID &&
+		currentSource == srcNodeName && currentTarget == targetNodeName &&
+		lsp.Options["activation-strategy"] == "rarp" {
+		return nil
+	}
+
+	lsp.Options["requested-chassis"] = fmt.Sprintf("%s,%s", srcNodeName, targetNodeName)
+	lsp.Options["activation-strategy"] = "rarp"
+	lsp.Options[migrationOwnerOption] = migrationUID
+	klog.Infof("set owned migrator logical switch port %s options: %v", lspName, lsp.Options)
+	if err := c.UpdateLogicalSwitchPort(lsp, &lsp.Options); err != nil {
+		return fmt.Errorf("failed to set owned migrator logical switch port %s options: %w", lspName, err)
 	}
 	return nil
 }
@@ -1193,8 +1245,36 @@ func (c *OVNNbClient) ResetLogicalSwitchPortMigrateOptions(lspName, srcNodeName,
 	return nil
 }
 
+// ResetLogicalSwitchPortMigrateOptionsOwned resets only options installed by
+// the named VMIM, so a delayed old cleanup cannot overwrite a later migration.
+func (c *OVNNbClient) ResetLogicalSwitchPortMigrateOptionsOwned(lspName, migrationUID string, migratedFail bool) error {
+	lsp, sourceNode, targetNode, err := c.GetLogicalSwitchPortMigrateOptions(lspName)
+	if err != nil {
+		return err
+	}
+	if lsp.Options == nil || lsp.Options[migrationOwnerOption] != migrationUID {
+		return nil
+	}
+
+	if sourceNode != "" && targetNode != "" {
+		if migratedFail {
+			klog.Infof("reset owned migrator port %s to source node %s", lspName, sourceNode)
+			lsp.Options["requested-chassis"] = sourceNode
+		} else {
+			klog.Infof("reset owned migrator port %s to target node %s", lspName, targetNode)
+			lsp.Options["requested-chassis"] = targetNode
+		}
+	}
+	delete(lsp.Options, "activation-strategy")
+	delete(lsp.Options, migrationOwnerOption)
+	if err := c.UpdateLogicalSwitchPort(lsp, &lsp.Options); err != nil {
+		return fmt.Errorf("failed to reset owned migrator logical switch port %s: %w", lspName, err)
+	}
+	return nil
+}
+
 // CleanLogicalSwitchPortMigrateOptions clean logical switch port options of migration
-func (c *OVNNbClient) CleanLogicalSwitchPortMigrateOptions(lspName string) error {
+func (c *OVNNbClient) CleanLogicalSwitchPortMigrateOptions(lspName string, protectedMigrationUIDs ...string) error {
 	lsp, err := c.GetLogicalSwitchPort(lspName, true)
 	if err != nil {
 		err = fmt.Errorf("failed to get migrator logical switch port %s: %w", lspName, err)
@@ -1207,8 +1287,17 @@ func (c *OVNNbClient) CleanLogicalSwitchPortMigrateOptions(lspName string) error
 	if lsp.Options == nil {
 		return nil
 	}
-	if _, ok := lsp.Options["requested-chassis"]; !ok {
+	owner := lsp.Options[migrationOwnerOption]
+	if owner != "" && slices.Contains(protectedMigrationUIDs, owner) {
+		klog.Infof("logical switch port %s has live owned migration options; preserving them", lspName)
 		return nil
+	}
+	delete(lsp.Options, migrationOwnerOption)
+	if _, ok := lsp.Options["requested-chassis"]; !ok {
+		if owner == "" {
+			return nil
+		}
+		return c.UpdateLogicalSwitchPort(lsp, &lsp.Options)
 	}
 	// migrated pod port has requested-chassis, if pod force deleted, the vm pod may schedule to another node
 	// if not clean the requested-chassis, the pod has no network connectivity
